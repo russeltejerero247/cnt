@@ -1,0 +1,2458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CS: TACTICAL // de_sandstorm</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0b0d10;
+            font-family: 'Rajdhani', sans-serif;
+            color: #e2e8f0;
+        }
+        .mono {
+            font-family: 'Share Tech Mono', monospace;
+        }
+        #game-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            z-index: 1;
+        }
+        /* CRT & Tactical Scanline Overlay */
+        .tactical-overlay {
+            pointer-events: none;
+            background: radial-gradient(circle at center, transparent 65%, rgba(0, 0, 0, 0.45) 100%);
+        }
+        /* Dynamic Crosshair */
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 10;
+        }
+        .ch-line {
+            position: absolute;
+            background-color: #39ff14;
+            box-shadow: 0 0 2px #000;
+            transition: transform 0.05s ease-out;
+        }
+        #ch-top { width: 2px; height: 10px; left: -1px; bottom: 6px; }
+        #ch-bottom { width: 2px; height: 10px; left: -1px; top: 6px; }
+        #ch-left { width: 10px; height: 2px; right: 6px; top: -1px; }
+        #ch-right { width: 10px; height: 2px; left: 6px; top: -1px; }
+        #ch-dot { width: 2px; height: 2px; left: -1px; top: -1px; background-color: #39ff14; position: absolute; }
+
+        /* AWP Sniper Scope */
+        #sniper-scope {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 9;
+            display: none;
+            background: radial-gradient(circle at center, transparent 28%, #000 29%);
+        }
+        #sniper-scope::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 0;
+            right: 0;
+            height: 1px;
+            background: rgba(0, 0, 0, 0.85);
+        }
+        #sniper-scope::after {
+            content: '';
+            position: absolute;
+            left: 50%;
+            top: 0;
+            bottom: 0;
+            width: 1px;
+            background: rgba(0, 0, 0, 0.85);
+        }
+
+        /* Damage & Flash Vignettes */
+        #damage-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 8;
+            opacity: 0;
+            background: radial-gradient(circle, transparent 50%, rgba(220, 38, 38, 0.65) 100%);
+            transition: opacity 0.15s ease-out;
+        }
+        #flash-overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 15;
+            background: #ffffff;
+            opacity: 0;
+        }
+
+        /* Glassmorphism Tactical Panels */
+        .cs-panel {
+            background: rgba(15, 20, 28, 0.82);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+        .cs-btn {
+            transition: all 0.15s ease;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+        }
+        .cs-btn:hover:not(:disabled) {
+            background: rgba(245, 158, 11, 0.22);
+            border-color: #f59e0b;
+            transform: translateY(-1px);
+        }
+        .cs-btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D WebGL Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Visual Overlays -->
+    <div class="fixed inset-0 tactical-overlay z-5"></div>
+    <div id="damage-vignette"></div>
+    <div id="flash-overlay"></div>
+
+    <!-- AWP Scope Overlay -->
+    <div id="sniper-scope">
+        <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-red-600"></div>
+    </div>
+
+    <!-- Dynamic Crosshair -->
+    <div id="crosshair">
+        <div id="ch-top" class="ch-line"></div>
+        <div id="ch-bottom" class="ch-line"></div>
+        <div id="ch-left" class="ch-line"></div>
+        <div id="ch-right" class="ch-line"></div>
+        <div id="ch-dot"></div>
+    </div>
+
+    <!-- Hitmarker -->
+    <div id="hitmarker" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10 opacity-0 transition-opacity duration-75">
+        <svg width="28" height="28" viewBox="0 0 28 28">
+            <line x1="4" y1="4" x2="10" y2="10" stroke="#ff3b3b" stroke-width="2.5"/>
+            <line x1="24" y1="4" x2="18" y2="10" stroke="#ff3b3b" stroke-width="2.5"/>
+            <line x1="4" y1="24" x2="10" y2="18" stroke="#ff3b3b" stroke-width="2.5"/>
+            <line x1="24" y1="24" x2="18" y2="18" stroke="#ff3b3b" stroke-width="2.5"/>
+        </svg>
+    </div>
+
+    <!-- IN-GAME HUD -->
+    <div id="hud" class="fixed inset-0 pointer-events-none z-10 hidden flex flex-col justify-between p-4 sm:p-6">
+        
+        <!-- Top Row: Radar, Round Timer / Score, Kill Feed -->
+        <div class="flex justify-between items-start w-full">
+            
+            <!-- Top-Left: Tactical Radar / Minimap -->
+            <div class="flex flex-col gap-1">
+                <div class="relative w-36 h-36 sm:w-44 sm:h-44 rounded-full overflow-hidden cs-panel border-2 border-amber-500/40 shadow-lg">
+                    <canvas id="radar-canvas" width="180" height="180" class="w-full h-full"></canvas>
+                </div>
+                <div id="location-callout" class="text-xs font-bold tracking-wider uppercase text-amber-400 bg-black/60 px-2 py-0.5 rounded self-start mono">
+                    T SPAWN // SECTOR 1
+                </div>
+            </div>
+
+            <!-- Top-Center: Scoreboard & Round Clock -->
+            <div class="flex flex-col items-center">
+                <div class="cs-panel px-4 py-1.5 rounded-lg flex items-center gap-4 border-t-2 border-amber-500">
+                    <div class="text-center">
+                        <div class="text-[10px] uppercase tracking-widest text-amber-400 font-bold">TERRORISTS</div>
+                        <div id="score-t" class="text-2xl font-bold leading-none mono text-amber-400">0</div>
+                    </div>
+                    <div class="flex flex-col items-center px-3 border-x border-white/10">
+                        <div id="round-timer" class="text-2xl sm:text-3xl font-bold mono tracking-wider text-white">01:45</div>
+                        <div id="round-status-badge" class="text-[10px] uppercase tracking-widest text-emerald-400 font-bold">ROUND 1 / 10</div>
+                    </div>
+                    <div class="text-center">
+                        <div class="text-[10px] uppercase tracking-widest text-sky-400 font-bold">COUNTER-T</div>
+                        <div id="score-ct" class="text-2xl font-bold leading-none mono text-sky-400">0</div>
+                    </div>
+                </div>
+
+                <!-- Alive Counters -->
+                <div class="flex gap-6 mt-1.5 text-xs font-bold mono">
+                    <span class="bg-amber-950/80 text-amber-300 px-2 py-0.5 rounded border border-amber-500/30">T ALIVE: <span id="alive-t">5</span></span>
+                    <span class="bg-sky-950/80 text-sky-300 px-2 py-0.5 rounded border border-sky-500/30">CT ALIVE: <span id="alive-ct">5</span></span>
+                </div>
+
+                <!-- Bomb Planted Alert -->
+                <div id="bomb-alert" class="hidden mt-2 bg-red-600/90 text-white px-4 py-1 rounded font-bold tracking-widest uppercase text-sm animate-pulse border border-red-300 shadow-lg">
+                    ⚠ C4 EXPLOSIVE PLANTED - 35s TO DETONATION
+                </div>
+            </div>
+
+            <!-- Top-Right: Kill Feed -->
+            <div id="kill-feed" class="flex flex-col items-end gap-1.5 w-64 sm:w-72"></div>
+        </div>
+
+        <!-- Center Action Prompts (Bomb Plant/Defuse, Buy Zone, Round Banner) -->
+        <div class="flex flex-col items-center justify-center my-auto gap-3">
+            <div id="round-banner" class="hidden cs-panel px-8 py-4 rounded-xl text-center border-2 border-amber-500/70 transform scale-100 transition-all">
+                <div id="banner-title" class="text-3xl sm:text-4xl font-bold tracking-wider uppercase text-amber-400">TERRORISTS WIN</div>
+                <div id="banner-sub" class="text-sm text-slate-300 mt-1 mono">Enemy team eliminated</div>
+            </div>
+
+            <div id="action-prompt" class="hidden bg-black/75 border border-amber-400/50 text-amber-300 px-4 py-1.5 rounded-md text-sm font-bold tracking-wider uppercase mono">
+                Hold [E] to Plant C4
+            </div>
+
+            <!-- Bomb Progress Bar -->
+            <div id="bomb-progress-container" class="hidden w-64 cs-panel p-2 rounded-lg">
+                <div id="bomb-progress-label" class="text-xs uppercase font-bold text-center text-amber-400 mb-1 mono">PLANTING C4...</div>
+                <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="bomb-progress-bar" class="h-full bg-amber-500 w-0 transition-all duration-75"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Row: Health/Armor/Money | Weapon Slots & Ammo -->
+        <div class="flex justify-between items-end w-full">
+            
+            <!-- Bottom-Left: Health, Armor & Economy -->
+            <div class="flex flex-col gap-2">
+                <div id="buy-zone-indicator" class="bg-emerald-950/85 border border-emerald-500/40 text-emerald-300 px-3 py-1 rounded text-xs font-bold tracking-wider uppercase mono self-start">
+                    🛒 BUY ZONE ACTIVE — PRESS [B] FOR ARMORY
+                </div>
+                <div class="cs-panel px-4 py-2.5 rounded-lg flex items-center gap-5 border-b-2 border-amber-500">
+                    <!-- Health -->
+                    <div class="flex items-center gap-2">
+                        <span class="text-red-400 text-xl font-bold">+</span>
+                        <div>
+                            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">HEALTH</div>
+                            <div id="hud-hp" class="text-3xl font-bold leading-none mono text-white">100</div>
+                        </div>
+                    </div>
+                    <!-- Armor -->
+                    <div class="flex items-center gap-2 pl-4 border-l border-white/10">
+                        <span class="text-sky-400 text-lg font-bold">🛡</span>
+                        <div>
+                            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">KEVLAR</div>
+                            <div id="hud-armor" class="text-3xl font-bold leading-none mono text-sky-300">100</div>
+                        </div>
+                    </div>
+                    <!-- Money -->
+                    <div class="flex items-center gap-1 pl-4 border-l border-white/10">
+                        <div>
+                            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">FUNDS</div>
+                            <div id="hud-money" class="text-2xl sm:text-3xl font-bold leading-none mono text-emerald-400">$800</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bottom-Right: Inventory & Ammo -->
+            <div class="flex flex-col items-end gap-2">
+                <!-- Weapon Slot Pills -->
+                <div class="flex gap-1.5 mono text-xs">
+                    <div id="slot-1" class="px-2.5 py-1 rounded bg-slate-900/80 border border-white/10 text-slate-400">[1] PRIMARY</div>
+                    <div id="slot-2" class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400 text-amber-300 font-bold">[2] PISTOL</div>
+                    <div id="slot-3" class="px-2.5 py-1 rounded bg-slate-900/80 border border-white/10 text-slate-400">[3] KNIFE</div>
+                    <div id="slot-4" class="px-2.5 py-1 rounded bg-slate-900/80 border border-white/10 text-slate-400">[4] GRENADE</div>
+                    <div id="slot-5" class="hidden px-2.5 py-1 rounded bg-red-950/80 border border-red-500/50 text-red-300">[5] C4</div>
+                </div>
+
+                <!-- Active Weapon & Ammo Box -->
+                <div class="cs-panel px-5 py-2.5 rounded-lg flex items-center gap-5 border-b-2 border-amber-500">
+                    <div class="text-right">
+                        <div id="hud-weapon-name" class="text-sm font-bold uppercase tracking-widest text-amber-400">GLOCK-18</div>
+                        <div id="hud-fire-mode" class="text-[10px] text-slate-400 mono uppercase">SEMI-AUTO // 9MM</div>
+                    </div>
+                    <div class="flex items-baseline gap-1 pl-4 border-l border-white/10 mono">
+                        <span id="hud-ammo-mag" class="text-3xl sm:text-4xl font-bold text-white">20</span>
+                        <span class="text-slate-500 text-lg">/</span>
+                        <span id="hud-ammo-res" class="text-lg text-slate-300">120</span>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- BUY MENU OVERLAY (Press B) -->
+    <div id="buy-menu" class="fixed inset-0 z-30 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+        <div class="cs-panel w-full max-w-4xl rounded-xl p-6 border border-amber-500/40">
+            <div class="flex justify-between items-center pb-4 border-b border-white/10">
+                <div>
+                    <h2 class="text-2xl font-bold tracking-wider uppercase text-amber-400">TACTICAL ARMORY // BUY MENU</h2>
+                    <p class="text-xs text-slate-400 mono">Press [1-7] or click an item to purchase • Press [B] or [ESC] to close</p>
+                </div>
+                <div class="text-right">
+                    <div class="text-xs text-slate-400 uppercase">Available Balance</div>
+                    <div id="buy-menu-money" class="text-3xl font-bold mono text-emerald-400">$800</div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
+                <!-- Column 1: Pistols & SMGs -->
+                <div class="flex flex-col gap-2.5">
+                    <div class="text-xs font-bold uppercase tracking-widest text-slate-400 border-b border-white/10 pb-1">1. Sidearms & SMGs</div>
+                    <button onclick="buyItem('deagle')" id="btn-buy-deagle" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-white">[1] Desert Eagle</div>
+                            <div class="text-xs text-slate-400">High-caliber heavy pistol</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$700</span>
+                    </button>
+                    <button onclick="buyItem('mp5')" id="btn-buy-mp5" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-white">[2] MP5-Navy SMG</div>
+                            <div class="text-xs text-slate-400">High mobility & fire rate</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$1500</span>
+                    </button>
+                </div>
+
+                <!-- Column 2: Rifles -->
+                <div class="flex flex-col gap-2.5">
+                    <div class="text-xs font-bold uppercase tracking-widest text-slate-400 border-b border-white/10 pb-1">2. Assault & Sniper Rifles</div>
+                    <button onclick="buyItem('ak47')" id="btn-buy-ak47" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-amber-400">[3] AK-47 Kalashnikov</div>
+                            <div class="text-xs text-slate-400">1-tap headshot lethality</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$2700</span>
+                    </button>
+                    <button onclick="buyItem('m4a1')" id="btn-buy-m4a1" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-sky-400">[4] M4A1-S Carbine</div>
+                            <div class="text-xs text-slate-400">Suppressed precision & low recoil</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$3100</span>
+                    </button>
+                    <button onclick="buyItem('awp')" id="btn-buy-awp" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-red-400">[5] AWP Magnum Sniper</div>
+                            <div class="text-xs text-slate-400">1-shot body kill • [RMB] Scope</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$4750</span>
+                    </button>
+                </div>
+
+                <!-- Column 3: Gear & Grenades -->
+                <div class="flex flex-col gap-2.5">
+                    <div class="text-xs font-bold uppercase tracking-widest text-slate-400 border-b border-white/10 pb-1">3. Tactical Gear & Ordnance</div>
+                    <button onclick="buyItem('armor')" id="btn-buy-armor" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-white">[6] Kevlar + Helmet</div>
+                            <div class="text-xs text-slate-400">Reduces incoming bullet damage</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$1000</span>
+                    </button>
+                    <button onclick="buyItem('he')" id="btn-buy-he" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-white">[7] HE Frag Grenade</div>
+                            <div class="text-xs text-slate-400">High-explosive area damage</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$300</span>
+                    </button>
+                    <button onclick="buyItem('flash')" id="btn-buy-flash" class="cs-btn p-3 rounded-lg bg-slate-900/70 text-left flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-white">[8] Flashbang Grenade</div>
+                            <div class="text-xs text-slate-400">Blinds enemies in line of sight</div>
+                        </div>
+                        <span class="mono font-bold text-emerald-400">$200</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="mt-6 flex justify-end">
+                <button onclick="toggleBuyMenu(false)" class="px-6 py-2 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-lg uppercase tracking-wider text-sm">
+                    Resume Combat [B]
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SCOREBOARD OVERLAY (Hold TAB) -->
+    <div id="scoreboard" class="fixed inset-0 z-25 hidden items-center justify-center bg-black/60 pointer-events-none p-4">
+        <div class="cs-panel w-full max-w-3xl rounded-xl p-6 border border-white/15">
+            <div class="flex justify-between items-center pb-3 border-b border-white/10">
+                <div class="text-xl font-bold tracking-wider uppercase text-amber-400">DE_SANDSTORM // MATCH SCOREBOARD</div>
+                <div class="mono text-sm text-slate-400">FIRST TO 6 ROUNDS WINS</div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
+                <div>
+                    <div class="text-xs font-bold uppercase tracking-widest text-amber-400 mb-2">TERRORISTS (<span id="sb-score-t">0</span>)</div>
+                    <div id="sb-list-t" class="flex flex-col gap-1 mono text-xs"></div>
+                </div>
+                <div>
+                    <div class="text-xs font-bold uppercase tracking-widest text-sky-400 mb-2">COUNTER-TERRORISTS (<span id="sb-score-ct">0</span>)</div>
+                    <div id="sb-list-ct" class="flex flex-col gap-1 mono text-xs"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- PAUSE / CLICK TO LOCK PROMPT -->
+    <div id="pause-overlay" class="fixed inset-0 z-20 hidden items-center justify-center bg-black/65 backdrop-blur-xs">
+        <div class="cs-panel p-8 rounded-xl text-center max-w-md border border-amber-500/40">
+            <h2 class="text-2xl font-bold uppercase tracking-wider text-amber-400">TACTICAL PAUSE</h2>
+            <p class="text-sm text-slate-300 mt-2">Mouse cursor unlocked. Click below to re-engage combat.</p>
+            <div class="flex flex-col gap-2.5 mt-6">
+                <button id="resume-btn" class="w-full py-3 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-lg uppercase tracking-wider">
+                    Click to Lock Mouse & Resume
+                </button>
+                <button onclick="openBuyFromPause()" class="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg uppercase tracking-wider text-sm border border-white/10">
+                    Open Buy Menu [B]
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- START SCREEN MENU -->
+    <div id="start-screen" class="fixed inset-0 z-40 flex items-center justify-center bg-gradient-to-br from-slate-950 via-stone-900 to-amber-950 p-4">
+        <div class="cs-panel w-full max-w-4xl rounded-2xl p-6 sm:p-8 border border-amber-500/30 grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Left Branding & Controls -->
+            <div class="lg:col-span-7 flex flex-col justify-between">
+                <div>
+                    <div class="inline-block px-3 py-1 rounded bg-amber-500/20 border border-amber-500/40 text-amber-400 text-xs font-bold tracking-widest uppercase mono mb-3">
+                        WEBGL 3D TACTICAL SHOOTER
+                    </div>
+                    <h1 class="text-4xl sm:text-5xl font-bold tracking-tight text-white uppercase leading-none">
+                        COUNTER-STRIKE:<br><span class="text-amber-400">SANDSTORM</span>
+                    </h1>
+                    <p class="text-slate-300 text-sm mt-3 leading-relaxed">
+                        5v5 Bomb Defusal & Team Elimination on classic sandstone architecture. Manage your round economy, hold angles, clear Bombsites A & B, and out-aim tactical AI bots.
+                    </p>
+                </div>
+
+                <!-- Controls Grid -->
+                <div class="mt-6 bg-black/40 p-4 rounded-xl border border-white/10">
+                    <div class="text-xs font-bold uppercase tracking-widest text-amber-400 mb-2.5">FIELD CONTROLS</div>
+                    <div class="grid grid-cols-2 gap-y-2 gap-x-4 text-xs mono">
+                        <div><span class="text-amber-400 font-bold">[WASD]</span> Move / Strafe</div>
+                        <div><span class="text-amber-400 font-bold">[LMB]</span> Fire Weapon / Throw</div>
+                        <div><span class="text-amber-400 font-bold">[SHIFT]</span> Silent Walk</div>
+                        <div><span class="text-amber-400 font-bold">[RMB]</span> AWP Zoom Scope</div>
+                        <div><span class="text-amber-400 font-bold">[SPACE]</span> Jump</div>
+                        <div><span class="text-amber-400 font-bold">[B]</span> Buy Menu (In Spawn)</div>
+                        <div><span class="text-amber-400 font-bold">[R]</span> Reload Weapon</div>
+                        <div><span class="text-amber-400 font-bold">[E]</span> Plant / Defuse C4</div>
+                        <div><span class="text-amber-400 font-bold">[1-5]</span> Switch Weapons</div>
+                        <div><span class="text-amber-400 font-bold">[TAB]</span> Match Scoreboard</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Team & Difficulty Setup -->
+            <div class="lg:col-span-5 flex flex-col justify-between bg-black/35 p-5 rounded-xl border border-white/10">
+                <div class="flex flex-col gap-4">
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">SELECT FACTION</label>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button id="select-t" onclick="selectTeam('T')" class="p-3 rounded-lg border-2 border-amber-500 bg-amber-500/20 text-left transition-all">
+                                <div class="font-bold text-amber-400 text-sm">TERRORISTS</div>
+                                <div class="text-[11px] text-slate-300">Plant C4 at A or B</div>
+                            </button>
+                            <button id="select-ct" onclick="selectTeam('CT')" class="p-3 rounded-lg border border-white/15 bg-slate-900/60 text-left transition-all">
+                                <div class="font-bold text-sky-400 text-sm">COUNTER-T</div>
+                                <div class="text-[11px] text-slate-300">Defend & Defuse C4</div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">BOT AI DIFFICULTY</label>
+                        <div class="grid grid-cols-3 gap-2 mono text-xs">
+                            <button id="diff-easy" onclick="selectDifficulty('easy')" class="py-2 rounded border border-white/15 bg-slate-900/60 text-slate-300">RECRUIT</button>
+                            <button id="diff-med" onclick="selectDifficulty('medium')" class="py-2 rounded border-2 border-amber-500 bg-amber-500/20 text-amber-300 font-bold">VETERAN</button>
+                            <button id="diff-hard" onclick="selectDifficulty('hard')" class="py-2 rounded border border-white/15 bg-slate-900/60 text-slate-300">ELITE</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-6 flex flex-col gap-2">
+                    <button id="start-game-btn" class="w-full py-3.5 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-xl uppercase tracking-widest text-base shadow-lg shadow-amber-500/20 transition-all">
+                        DEPLOY TO DE_SANDSTORM
+                    </button>
+                    <div class="text-[11px] text-center text-slate-400 mono">
+                        Requires Mouse Pointer Lock • Web Audio Synthesized SFX
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+<script>
+/**
+ * ============================================================================
+ * COUNTER-STRIKE: SANDSTORM (SINGLE-FILE 3D WEBGL ENGINE)
+ * ============================================================================
+ * Features:
+ * - Procedural Sandstone / Dust2 inspired 3D level with Bombsites A & B, Mid, Catwalk, Tunnels
+ * - Procedural Canvas Textures (sandstone bricks, wooden crates, metal doors, desert sand)
+ * - First-Person Viewmodels (Knife, Glock, Deagle, MP5, AK-47, M4A1, AWP, Grenades, C4)
+ * - Web Audio API procedural sound synthesis (gunshots, reload clicks, footsteps, C4 beeps, explosions)
+ * - Tactical AI Bots with pathing/waypoints, line-of-sight raycasting, strafing, and recoil
+ * - Full Economy ($), Buy Menu (B), Bomb Plant/Defuse (E), and Scoreboard (TAB)
+ */
+
+// --- GLOBAL GAME CONFIGURATION & STATE ---
+const CONFIG = {
+    GRAVITY: 26.0,
+    PLAYER_HEIGHT: 1.75,
+    PLAYER_RADIUS: 0.42,
+    WALK_SPEED: 7.2,
+    SNEAK_SPEED: 3.8,
+    JUMP_FORCE: 8.6,
+    ROUND_TIME: 105,
+    BOMB_TIMER: 35,
+    MAX_ROUNDS: 10
+};
+
+const WEAPONS = {
+    knife:  { id: 'knife',  name: 'TACTICAL KNIFE', slot: 3, type: 'melee',  price: 0,    damage: 55,  headMult: 2.0, fireRate: 0.45, auto: false, magSize: 0,  reserve: 0,   reloadTime: 0,   spread: 0.01, recoil: 0.01, range: 2.6,  mode: 'MELEE // SLASH' },
+    glock:  { id: 'glock',  name: 'GLOCK-18',       slot: 2, type: 'pistol', price: 0,    damage: 24,  headMult: 3.5, fireRate: 0.16, auto: false, magSize: 20, reserve: 120, reloadTime: 1.6, spread: 0.018,recoil: 0.02, range: 120,  mode: 'SEMI-AUTO // 9MM' },
+    deagle: { id: 'deagle', name: 'DESERT EAGLE',   slot: 2, type: 'pistol', price: 700,  damage: 54,  headMult: 3.8, fireRate: 0.32, auto: false, magSize: 7,  reserve: 35,  reloadTime: 1.8, spread: 0.012,recoil: 0.055,range: 140,  mode: 'SEMI-AUTO // .50 AE' },
+    mp5:    { id: 'mp5',    name: 'MP5-NAVY',       slot: 1, type: 'smg',    price: 1500, damage: 26,  headMult: 3.0, fireRate: 0.085,auto: true,  magSize: 30, reserve: 120, reloadTime: 2.0, spread: 0.022,recoil: 0.018,range: 100,  mode: 'FULL-AUTO // 9MM' },
+    ak47:   { id: 'ak47',   name: 'AK-47',          slot: 1, type: 'rifle',  price: 2700, damage: 36,  headMult: 4.0, fireRate: 0.10, auto: true,  magSize: 30, reserve: 90,  reloadTime: 2.2, spread: 0.014,recoil: 0.032,range: 160,  mode: 'FULL-AUTO // 7.62MM' },
+    m4a1:   { id: 'm4a1',   name: 'M4A1-S',         slot: 1, type: 'rifle',  price: 3100, damage: 33,  headMult: 3.6, fireRate: 0.09, auto: true,  magSize: 25, reserve: 75,  reloadTime: 2.0, spread: 0.011,recoil: 0.024,range: 160,  mode: 'SUPPRESSED // 5.56MM' },
+    awp:    { id: 'awp',    name: 'AWP MAGNUM',     slot: 1, type: 'sniper', price: 4750, damage: 115, headMult: 4.0, fireRate: 1.25, auto: false, magSize: 10, reserve: 30,  reloadTime: 2.8, spread: 0.002,recoil: 0.09, range: 220,  mode: 'BOLT-ACTION // .338' },
+    he:     { id: 'he',     name: 'HE GRENADE',     slot: 4, type: 'grenade',price: 300,  damage: 95,  headMult: 1.0, fireRate: 0.8,  auto: false, magSize: 1,  reserve: 0,   reloadTime: 0,   spread: 0,    recoil: 0,    range: 35,   mode: 'ORDNANCE // FRAG' },
+    flash:  { id: 'flash',  name: 'FLASHBANG',      slot: 4, type: 'grenade',price: 200,  damage: 0,   headMult: 1.0, fireRate: 0.8,  auto: false, magSize: 1,  reserve: 0,   reloadTime: 0,   spread: 0,    recoil: 0,    range: 35,   mode: 'ORDNANCE // STUN' },
+    c4:     { id: 'c4',     name: 'C4 EXPLOSIVE',   slot: 5, type: 'bomb',   price: 0,    damage: 500, headMult: 1.0, fireRate: 0.5,  auto: false, magSize: 1,  reserve: 0,   reloadTime: 0,   spread: 0,    recoil: 0,    range: 30,   mode: 'DEMOLITION // SITE A/B' }
+};
+
+let gameState = {
+    started: false,
+    paused: false,
+    buyMenuOpen: false,
+    playerTeam: 'T',
+    difficulty: 'medium',
+    round: 1,
+    scoreT: 0,
+    scoreCT: 0,
+    roundTimeLeft: CONFIG.ROUND_TIME,
+    roundPhase: 'ACTIVE', // ACTIVE, ENDED
+    roundEndTimer: 0,
+    bombPlanted: false,
+    bombTimer: CONFIG.BOMB_TIMER,
+    bombSite: null,
+    bombPos: new THREE.Vector3(),
+    bombMesh: null,
+    bombBeepTimer: 0,
+    plantProgress: 0,
+    defuseProgress: 0
+};
+
+// Player State
+const player = {
+    alive: true,
+    hp: 100,
+    armor: 0,
+    money: 800,
+    kills: 0,
+    deaths: 0,
+    pos: new THREE.Vector3(0, CONFIG.PLAYER_HEIGHT, 32),
+    vel: new THREE.Vector3(),
+    yaw: 0,
+    pitch: 0,
+    onGround: false,
+    inBuyZone: true,
+    scoped: false,
+    reloading: false,
+    reloadTimer: 0,
+    fireCooldown: 0,
+    recoilPitch: 0,
+    recoilYaw: 0,
+    spreadPenalty: 0,
+    flashBlindness: 0,
+    stepTimer: 0,
+    activeSlot: 2,
+    inventory: {
+        1: null,
+        2: { ...WEAPONS.glock, mag: 20, res: 120 },
+        3: { ...WEAPONS.knife, mag: 0, res: 0 },
+        4: null,
+        5: null
+    }
+};
+
+// Input State
+const keys = {};
+let mouseDownLeft = false;
+
+// --- WEB AUDIO API SYNTHESIZER ---
+class SoundEngine {
+    constructor() {
+        this.ctx = null;
+    }
+    init() {
+        if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+        }
+        if (this.ctx.state === 'suspended') {
+            this.ctx.resume();
+        }
+    }
+    playGunshot(weaponId, distance = 0) {
+        if (!this.ctx) return;
+        const vol = Math.max(0.02, 1 - distance / 85);
+        if (vol <= 0.02) return;
+
+        const now = this.ctx.currentTime;
+        // White noise burst for gunpowder crack
+        const bufferSize = this.ctx.sampleRate * (weaponId === 'awp' ? 0.35 : 0.16);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = weaponId === 'm4a1' ? 'lowpass' : 'bandpass';
+        filter.frequency.setValueAtTime(weaponId === 'awp' ? 600 : (weaponId === 'm4a1' ? 950 : 1400), now);
+
+        const gain = this.ctx.createGain();
+        const baseGain = weaponId === 'awp' ? 0.55 : (weaponId === 'm4a1' ? 0.22 : 0.38);
+        gain.gain.setValueAtTime(baseGain * vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + (weaponId === 'awp' ? 0.35 : 0.16));
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        noise.start(now);
+
+        // Low-end punch oscillator
+        const osc = this.ctx.createOscillator();
+        const oscGain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(weaponId === 'awp' ? 140 : 180, now);
+        osc.frequency.exponentialRampToValueAtTime(35, now + 0.12);
+        oscGain.gain.setValueAtTime(0.4 * vol, now);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(oscGain);
+        oscGain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+    }
+    playKnifeSlash() {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(650, now);
+        osc.frequency.exponentialRampToValueAtTime(180, now + 0.12);
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+    }
+    playReload() {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        [0, 0.25].forEach((offset, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(idx === 0 ? 520 : 780, now + offset);
+            gain.gain.setValueAtTime(0.08, now + offset);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.06);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + offset);
+            osc.stop(now + offset + 0.07);
+        });
+    }
+    playStep() {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(95 + Math.random() * 20, now);
+        osc.frequency.exponentialRampToValueAtTime(40, now + 0.06);
+        gain.gain.setValueAtTime(0.07, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.07);
+    }
+    playHit(headshot = false) {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = headshot ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(headshot ? 1450 : 850, now);
+        osc.frequency.exponentialRampToValueAtTime(headshot ? 1900 : 400, now + 0.08);
+        gain.gain.setValueAtTime(0.22, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+    }
+    playBombBeep() {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(3200, now);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.1);
+    }
+    playExplosion() {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const bufferSize = this.ctx.sampleRate * 0.9;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.3));
+        }
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(420, now);
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.7, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        noise.start(now);
+    }
+    playBuy() {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(980, now);
+        osc.frequency.setValueAtTime(1320, now + 0.05);
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+    }
+}
+const sfx = new SoundEngine();
+
+// --- THREE.JS SCENE & PROCEDURAL TEXTURES ---
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xdcc49c);
+scene.fog = new THREE.FogExp2(0xdcc49c, 0.009);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 250);
+scene.add(camera);
+
+// Lighting (Warm Middle-Eastern Desert Sun)
+const hemiLight = new THREE.HemisphereLight(0xfff5e0, 0x8c6d46, 0.85);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.15);
+sunLight.position.set(45, 75, 35);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 2048;
+sunLight.shadow.mapSize.height = 2048;
+sunLight.shadow.camera.near = 10;
+sunLight.shadow.camera.far = 160;
+const d = 55;
+sunLight.shadow.camera.left = -d;
+sunLight.shadow.camera.right = d;
+sunLight.shadow.camera.top = d;
+sunLight.shadow.camera.bottom = -d;
+scene.add(sunLight);
+
+// Procedural Canvas Texture Generator
+function createProceduralTexture(type) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+
+    if (type === 'sand') {
+        ctx.fillStyle = '#d4b483';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 4000; i++) {
+            ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,245,220,0.18)' : 'rgba(130,95,55,0.18)';
+            ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+        }
+    } else if (type === 'sandstone') {
+        ctx.fillStyle = '#c8a675';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = '#9e7d50';
+        ctx.lineWidth = 3;
+        for (let y = 0; y < 256; y += 32) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(256, y);
+            ctx.stroke();
+            const offset = (y / 32) % 2 === 0 ? 0 : 32;
+            for (let x = offset; x < 256; x += 64) {
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x, y + 32);
+                ctx.stroke();
+            }
+        }
+        for (let i = 0; i < 2000; i++) {
+            ctx.fillStyle = 'rgba(90,65,35,0.12)';
+            ctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+        }
+    } else if (type === 'crate') {
+        ctx.fillStyle = '#8b5a2b';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = '#4e3013';
+        ctx.lineWidth = 14;
+        ctx.strokeRect(7, 7, 242, 242);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(256, 256);
+        ctx.moveTo(256, 0);
+        ctx.lineTo(0, 256);
+        ctx.stroke();
+        ctx.lineWidth = 3;
+        for (let y = 24; y < 240; y += 28) {
+            ctx.beginPath();
+            ctx.moveTo(14, y);
+            ctx.lineTo(242, y);
+            ctx.stroke();
+        }
+    } else if (type === 'door') {
+        ctx.fillStyle = '#3f5243';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = '#263329';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(5, 5, 246, 246);
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.fillRect(25, 25, 206, 90);
+        ctx.fillRect(25, 140, 206, 90);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+}
+
+const textures = {
+    sand: createProceduralTexture('sand'),
+    sandstone: createProceduralTexture('sandstone'),
+    crate: createProceduralTexture('crate'),
+    door: createProceduralTexture('door')
+};
+textures.sand.repeat.set(24, 24);
+
+// --- LEVEL ARCHITECTURE (DE_SANDSTORM) ---
+const colliders = []; // Axis-Aligned Bounding Boxes {minX, maxX, minY, maxY, minZ, maxZ, mesh}
+const mapMeshes = [];
+
+function addBox(x, y, z, w, h, d, matType = 'sandstone', isCrate = false) {
+    const mat = new THREE.MeshStandardMaterial({
+        map: textures[matType] || textures.sandstone,
+        roughness: isCrate ? 0.85 : 0.9
+    });
+    if (matType === 'sandstone') {
+        mat.map = textures.sandstone.clone();
+        mat.map.needsUpdate = true;
+        mat.map.repeat.set(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));
+    }
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y + h / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    mapMeshes.push(mesh);
+
+    colliders.push({
+        minX: x - w / 2,
+        maxX: x + w / 2,
+        minY: y,
+        maxY: y + h,
+        minZ: z - d / 2,
+        maxZ: z + d / 2,
+        mesh
+    });
+    return mesh;
+}
+
+// Bombsite Zone Definitions
+const BOMBSITES = {
+    A: { x: 26, z: -26, radius: 5.5, label: 'BOMBSITE A' },
+    B: { x: -26, z: -24, radius: 5.5, label: 'BOMBSITE B' }
+};
+
+const SPAWNS = {
+    T: [
+        new THREE.Vector3(0, CONFIG.PLAYER_HEIGHT, 34),
+        new THREE.Vector3(-4, CONFIG.PLAYER_HEIGHT, 35),
+        new THREE.Vector3(4, CONFIG.PLAYER_HEIGHT, 35),
+        new THREE.Vector3(-7, CONFIG.PLAYER_HEIGHT, 33),
+        new THREE.Vector3(7, CONFIG.PLAYER_HEIGHT, 33)
+    ],
+    CT: [
+        new THREE.Vector3(4, CONFIG.PLAYER_HEIGHT, -34),
+        new THREE.Vector3(8, CONFIG.PLAYER_HEIGHT, -35),
+        new THREE.Vector3(-2, CONFIG.PLAYER_HEIGHT, -35),
+        new THREE.Vector3(12, CONFIG.PLAYER_HEIGHT, -33),
+        new THREE.Vector3(-6, CONFIG.PLAYER_HEIGHT, -33)
+    ]
+};
+
+// AI Tactical Waypoints
+const WAYPOINTS = [
+    new THREE.Vector3(0, 0, 26),    // T Mid approach
+    new THREE.Vector3(18, 0, 22),   // Long A doors
+    new THREE.Vector3(26, 0, 4),    // Long A corridor
+    new THREE.Vector3(26, 0, -24),  // Bombsite A
+    new THREE.Vector3(0, 0, 4),     // Mid Doors
+    new THREE.Vector3(0, 0, -14),   // CT Mid / Catwalk
+    new THREE.Vector3(-18, 0, 14),  // Upper Tunnels
+    new THREE.Vector3(-26, 0, -6),  // B Tunnels Exit
+    new THREE.Vector3(-26, 0, -24), // Bombsite B
+    new THREE.Vector3(4, 0, -30)    // CT Spawn
+];
+
+function buildMap() {
+    // Desert Ground Floor
+    const groundGeo = new THREE.PlaneGeometry(110, 110);
+    const groundMat = new THREE.MeshStandardMaterial({ map: textures.sand, roughness: 0.95 });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Outer Perimeter Walls
+    addBox(0, 0, 42, 84, 8, 2);   // South (T Spawn back)
+    addBox(0, 0, -42, 84, 8, 2);  // North (CT Spawn back)
+    addBox(42, 0, 0, 2, 8, 84);   // East (Long A outer)
+    addBox(-42, 0, 0, 2, 8, 84);  // West (B Tunnels outer)
+
+    // --- T SPAWN & MID APPROACH ---
+    addBox(-12, 0, 26, 12, 5.5, 2);
+    addBox(10, 0, 26, 10, 5.5, 2);
+    addBox(0, 0, 18, 5, 2.2, 3, 'crate', true); // Mid sniper box
+
+    // --- LONG A (EAST LANE) ---
+    addBox(16, 0, 6, 2, 6, 28);   // Separator wall between Mid & Long A
+    addBox(34, 0, 10, 2, 5.5, 16); // Long A pit wall
+    addBox(24, 0, 12, 2.4, 2.2, 2.4, 'crate', true); // Long corner crate
+    addBox(30, 0, -8, 2.4, 2.2, 2.4, 'crate', true); // A ramp cover
+
+    // --- BOMBSITE A (NORTH-EAST) ---
+    addBox(26, 0, -26, 3.2, 2.4, 3.2, 'crate', true); // Site A double stack base
+    addBox(26, 2.4, -26, 2.2, 1.8, 2.2, 'crate', true); // Site A top crate
+    addBox(18, 0, -20, 2.4, 2.0, 2.4, 'crate', true); // Short A box
+    addBox(34, 0, -28, 2.4, 2.0, 2.4, 'crate', true); // Site A corner box
+
+    // --- MID & DOUBLE DOORS ---
+    addBox(-10, 0, 0, 10, 6, 2);
+    addBox(-3.2, 0, -4, 3.2, 5.2, 0.5, 'door'); // Mid Double Door Left
+    addBox(3.2, 0, -4, 3.2, 5.2, 0.5, 'door');  // Mid Double Door Right
+    addBox(8, 0, -14, 10, 5.5, 2);             // Catwalk / Short wall
+
+    // --- B TUNNELS & BOMBSITE B (WEST / NORTH-WEST) ---
+    addBox(-16, 0, -4, 2, 6, 28);  // Separator wall between Mid & B
+    addBox(-28, 0, 6, 12, 5.5, 2); // Tunnel choke wall
+    addBox(-26, 0, -24, 3.2, 2.4, 3.2, 'crate', true); // Site B center crate
+    addBox(-34, 0, -20, 2.4, 2.0, 2.4, 'crate', true); // Site B back platform cover
+    addBox(-20, 0, -28, 2.4, 2.0, 2.4, 'crate', true); // B Window/Door box
+
+    // --- CT SPAWN COVER ---
+    addBox(4, 0, -26, 3.0, 2.0, 2.0, 'crate', true);
+
+    // Visual Painted Markers for Bombsites A and B
+    Object.entries(BOMBSITES).forEach(([key, site]) => {
+        const ringGeo = new THREE.RingGeometry(site.radius - 0.3, site.radius, 32);
+        const ringMat = new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(site.x, 0.03, site.z);
+        scene.add(ring);
+    });
+}
+buildMap();
+
+// --- FIRST-PERSON VIEWMODEL (3D WEAPON IN HAND) ---
+const viewmodelGroup = new THREE.Group();
+camera.add(viewmodelGroup);
+
+const muzzleFlashLight = new THREE.PointLight(0xffaa33, 0, 8);
+muzzleFlashLight.position.set(0.25, -0.15, -0.9);
+viewmodelGroup.add(muzzleFlashLight);
+
+const muzzleMesh = new THREE.Mesh(
+    new THREE.ConeGeometry(0.08, 0.25, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffdd55, transparent: true, opacity: 0 })
+);
+muzzleMesh.rotation.x = -Math.PI / 2;
+muzzleMesh.position.set(0.26, -0.2, -0.95);
+viewmodelGroup.add(muzzleMesh);
+
+let currentWeaponMesh = null;
+let weaponKickZ = 0;
+let weaponSwayTime = 0;
+
+function updateViewmodelMesh(weaponId) {
+    if (currentWeaponMesh) {
+        viewmodelGroup.remove(currentWeaponMesh);
+    }
+    const g = new THREE.Group();
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x22262c, metalness: 0.7, roughness: 0.3 });
+    const silverMetal = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4722, roughness: 0.7 });
+    const oliveMat = new THREE.MeshStandardMaterial({ color: 0x3b4d3b, roughness: 0.6 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5 });
+
+    if (weaponId === 'knife') {
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.16), darkMetal);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.035, 0.22), silverMetal);
+        blade.position.z = -0.18;
+        g.add(handle, blade);
+        g.rotation.y = 0.35;
+        g.rotation.x = 0.2;
+    } else if (weaponId === 'glock' || weaponId === 'deagle') {
+        const isDeagle = weaponId === 'deagle';
+        const slide = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, isDeagle ? 0.32 : 0.24), isDeagle ? silverMetal : darkMetal);
+        const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.13, 0.055), darkMetal);
+        grip.position.set(0, -0.07, 0.07);
+        grip.rotation.x = 0.22;
+        g.add(slide, grip);
+    } else if (weaponId === 'mp5') {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.08, 0.45), darkMetal);
+        const mag = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.16, 0.045), darkMetal);
+        mag.position.set(0, -0.1, -0.05);
+        mag.rotation.x = -0.2;
+        g.add(body, mag);
+    } else if (weaponId === 'ak47') {
+        const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.08, 0.55), darkMetal);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.32), darkMetal);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(0, 0.015, -0.4);
+        const stock = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.09, 0.26), woodMat);
+        stock.position.set(0, -0.02, 0.35);
+        const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.065, 0.22), woodMat);
+        handguard.position.set(0, 0, -0.18);
+        const mag = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.18, 0.06), darkMetal);
+        mag.position.set(0, -0.11, -0.04);
+        mag.rotation.x = -0.28;
+        g.add(receiver, barrel, stock, handguard, mag);
+    } else if (weaponId === 'm4a1') {
+        const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.08, 0.52), darkMetal);
+        const silencer = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.26), darkMetal);
+        silencer.rotation.x = Math.PI / 2;
+        silencer.position.set(0, 0.01, -0.38);
+        const mag = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.16, 0.055), darkMetal);
+        mag.position.set(0, -0.1, -0.04);
+        g.add(receiver, silencer, mag);
+    } else if (weaponId === 'awp') {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.09, 0.72), oliveMat);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.45), darkMetal);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(0, 0.015, -0.52);
+        const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.024, 0.32), darkMetal);
+        scope.rotation.x = Math.PI / 2;
+        scope.position.set(0, 0.075, -0.05);
+        g.add(body, barrel, scope);
+    } else if (weaponId === 'he' || weaponId === 'flash') {
+        const nade = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 12), weaponId === 'he' ? oliveMat : silverMetal);
+        g.add(nade);
+    } else if (weaponId === 'c4') {
+        const pack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 0.24), oliveMat);
+        const keypad = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.11), redMat);
+        keypad.position.y = 0.04;
+        g.add(pack, keypad);
+    }
+
+    g.position.set(0.26, -0.25, -0.45);
+    viewmodelGroup.add(g);
+    currentWeaponMesh = g;
+}
+
+// --- AI BOTS SYSTEM ---
+let bots = [];
+const BOT_NAMES_T = ['Phoenix', 'Viper', 'Kobra', 'Zed', 'Ghost'];
+const BOT_NAMES_CT = ['Alpha', 'Bravo', 'Vanguard', 'Falcon', 'Spectre'];
+
+function createBotMesh(team) {
+    const group = new THREE.Group();
+    const bodyColor = team === 'T' ? 0xb45309 : 0x1d4ed8;
+    const vestColor = team === 'T' ? 0x292524 : 0x0f172a;
+
+    // Torso
+    const torso = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.85, 0.36),
+        new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.7 })
+    );
+    torso.position.y = 1.05;
+    torso.castShadow = true;
+    torso.userData.hitZone = 'body';
+    group.add(torso);
+
+    // Tactical Vest
+    const vest = new THREE.Mesh(
+        new THREE.BoxGeometry(0.65, 0.55, 0.4),
+        new THREE.MeshStandardMaterial({ color: vestColor, roughness: 0.8 })
+    );
+    vest.position.y = 1.12;
+    vest.userData.hitZone = 'body';
+    group.add(vest);
+
+    // Legs
+    const legGeo = new THREE.BoxGeometry(0.24, 0.65, 0.26);
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+    const leftLeg = new THREE.Mesh(legGeo, legMat);
+    leftLeg.position.set(-0.16, 0.325, 0);
+    leftLeg.userData.hitZone = 'body';
+    const rightLeg = new THREE.Mesh(legGeo, legMat);
+    rightLeg.position.set(0.16, 0.325, 0);
+    rightLeg.userData.hitZone = 'body';
+    group.add(leftLeg, rightLeg);
+
+    // Head (Headshot Hitbox)
+    const head = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.34, 0.32),
+        new THREE.MeshStandardMaterial({ color: team === 'T' ? 0xd97706 : 0x1e3a8a, roughness: 0.6 })
+    );
+    head.position.y = 1.66;
+    head.castShadow = true;
+    head.userData.hitZone = 'head';
+    group.add(head);
+
+    // Bot Rifle Visual
+    const gun = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.1, 0.65),
+        new THREE.MeshStandardMaterial({ color: 0x111827 })
+    );
+    gun.position.set(0.28, 1.25, -0.3);
+    group.add(gun);
+
+    return group;
+}
+
+function spawnTeams() {
+    // Remove old bot meshes
+    bots.forEach(b => scene.remove(b.mesh));
+    bots = [];
+
+    const playerSpawnList = SPAWNS[gameState.playerTeam];
+    player.pos.copy(playerSpawnList[0]);
+    player.vel.set(0, 0, 0);
+    player.yaw = gameState.playerTeam === 'T' ? 0 : Math.PI;
+    player.pitch = 0;
+    player.alive = true;
+    player.hp = 100;
+    player.scoped = false;
+    player.reloading = false;
+    player.flashBlindness = 0;
+    player.inBuyZone = true;
+
+    // Refill ammo
+    Object.values(player.inventory).forEach(item => {
+        if (item && item.magSize > 0) {
+            item.mag = item.magSize;
+            item.res = WEAPONS[item.id].reserve;
+        }
+    });
+
+    // Give C4 if player is on Terrorist team
+    if (gameState.playerTeam === 'T') {
+        player.inventory[5] = { ...WEAPONS.c4, mag: 1, res: 0 };
+        document.getElementById('slot-5').classList.remove('hidden');
+    } else {
+        player.inventory[5] = null;
+        document.getElementById('slot-5').classList.add('hidden');
+    }
+
+    // Equip best available weapon
+    if (player.inventory[1]) equipSlot(1);
+    else equipSlot(2);
+
+    // Spawn 4 Allied Bots & 5 Enemy Bots
+    ['T', 'CT'].forEach(team => {
+        const count = team === gameState.playerTeam ? 4 : 5;
+        const spawnOffset = team === gameState.playerTeam ? 1 : 0;
+        const names = team === 'T' ? BOT_NAMES_T : BOT_NAMES_CT;
+
+        for (let i = 0; i < count; i++) {
+            const spawnPt = SPAWNS[team][(i + spawnOffset) % SPAWNS[team].length].clone();
+            spawnPt.y = 0;
+            const mesh = createBotMesh(team);
+            mesh.position.copy(spawnPt);
+            scene.add(mesh);
+
+            // Scale weapon based on round number
+            let botWeapon = WEAPONS.glock;
+            if (gameState.round >= 3) botWeapon = team === 'T' ? WEAPONS.ak47 : WEAPONS.m4a1;
+            else if (gameState.round === 2) botWeapon = WEAPONS.mp5;
+
+            bots.push({
+                id: `${team}_${i}`,
+                name: `[BOT] ${names[i]}`,
+                team,
+                alive: true,
+                hp: 100,
+                armor: gameState.round >= 2 ? 100 : 0,
+                kills: 0,
+                deaths: 0,
+                pos: spawnPt,
+                yaw: team === 'T' ? 0 : Math.PI,
+                weapon: botWeapon,
+                fireCooldown: Math.random() * 0.5,
+                waypointIdx: Math.floor(Math.random() * WAYPOINTS.length),
+                strafeDir: Math.random() > 0.5 ? 1 : -1,
+                strafeTimer: 1 + Math.random() * 2,
+                blindTimer: 0,
+                mesh
+            });
+        }
+    });
+}
+
+// --- COLLISION & PHYSICS HELPERS ---
+function checkCylinderCollision(pos, radius, height) {
+    for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (pos.y >= c.maxY || pos.y + height <= c.minY) continue;
+        const closestX = Math.max(c.minX, Math.min(pos.x, c.maxX));
+        const closestZ = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+        const dx = pos.x - closestX;
+        const dz = pos.z - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radius * radius) {
+            return c;
+        }
+    }
+    return null;
+}
+
+function resolveHorizontalCollision(pos, radius, height) {
+    for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (pos.y >= c.maxY - 0.05 || pos.y + height <= c.minY) continue;
+        const closestX = Math.max(c.minX, Math.min(pos.x, c.maxX));
+        const closestZ = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+        const dx = pos.x - closestX;
+        const dz = pos.z - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radius * radius) {
+            const dist = Math.sqrt(distSq) || 0.001;
+            const overlap = radius - dist;
+            pos.x += (dx / dist) * overlap;
+            pos.z += (dz / dist) * overlap;
+        }
+    }
+}
+
+function getFloorHeight(x, z, currentFootY) {
+    let floorY = 0;
+    for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (x >= c.minX - 0.25 && x <= c.maxX + 0.25 && z >= c.minZ - 0.25 && z <= c.maxZ + 0.25) {
+            if (c.maxY <= currentFootY + 0.35 && c.maxY > floorY) {
+                floorY = c.maxY;
+            }
+        }
+    }
+    return floorY;
+}
+
+function hasLineOfSight(fromPos, toPos) {
+    const dir = new THREE.Vector3().subVectors(toPos, fromPos);
+    const dist = dir.length();
+    if (dist < 0.1) return true;
+    dir.normalize();
+    const ray = new THREE.Raycaster(fromPos, dir, 0.2, dist);
+    const hits = ray.intersectObjects(mapMeshes, false);
+    return hits.length === 0;
+}
+
+// --- PROJECTILES (GRENADES & BULLET TRACERS) ---
+const activeGrenades = [];
+const activeTracers = [];
+
+function spawnTracer(start, end, color = 0xffe066) {
+    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
+    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.75 });
+    const line = new THREE.Line(geo, mat);
+    scene.add(line);
+    activeTracers.push({ line, life: 0.08 });
+}
+
+function spawnBulletHole(point, normal) {
+    const decal = new THREE.Mesh(
+        new THREE.CircleGeometry(0.055, 6),
+        new THREE.MeshBasicMaterial({ color: 0x1c1917, depthWrite: false })
+    );
+    decal.position.copy(point).addScaledVector(normal, 0.01);
+    decal.lookAt(point.clone().add(normal));
+    scene.add(decal);
+    setTimeout(() => scene.remove(decal), 8000);
+}
+
+function throwGrenade(type, origin, direction, throwerName, throwerTeam) {
+    const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 10, 10),
+        new THREE.MeshStandardMaterial({ color: type === 'he' ? 0x3f6212 : 0xe2e8f0 })
+    );
+    mesh.position.copy(origin);
+    scene.add(mesh);
+
+    const vel = direction.clone().multiplyScalar(17);
+    vel.y += 4.5;
+
+    activeGrenades.push({
+        type,
+        mesh,
+        pos: origin.clone(),
+        vel,
+        timer: 2.1,
+        throwerName,
+        throwerTeam
+    });
+}
+
+function updateGrenades(dt) {
+    for (let i = activeGrenades.length - 1; i >= 0; i--) {
+        const g = activeGrenades[i];
+        g.vel.y -= CONFIG.GRAVITY * 0.75 * dt;
+        g.pos.addScaledVector(g.vel, dt);
+
+        // Floor bounce
+        if (g.pos.y < 0.12) {
+            g.pos.y = 0.12;
+            g.vel.y = -g.vel.y * 0.45;
+            g.vel.x *= 0.7;
+            g.vel.z *= 0.7;
+        }
+        // Wall bounce
+        if (checkCylinderCollision(g.pos, 0.15, 0.2)) {
+            g.vel.x = -g.vel.x * 0.5;
+            g.vel.z = -g.vel.z * 0.5;
+        }
+
+        g.mesh.position.copy(g.pos);
+        g.timer -= dt;
+
+        if (g.timer <= 0) {
+            scene.remove(g.mesh);
+            sfx.playExplosion();
+
+            if (g.type === 'he') {
+                // Visual explosion sphere
+                const boom = new THREE.Mesh(
+                    new THREE.SphereGeometry(2.8, 12, 12),
+                    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.8 })
+                );
+                boom.position.copy(g.pos);
+                scene.add(boom);
+                setTimeout(() => scene.remove(boom), 180);
+
+                // Damage player if in radius
+                if (player.alive) {
+                    const dist = player.pos.distanceTo(g.pos);
+                    if (dist < 9.5) {
+                        const dmg = Math.round((1 - dist / 9.5) * 95);
+                        damagePlayer(dmg, g.throwerName, 'HE Grenade');
+                    }
+                }
+                // Damage bots if in radius
+                bots.forEach(bot => {
+                    if (!bot.alive) return;
+                    const dist = bot.pos.distanceTo(g.pos);
+                    if (dist < 9.5) {
+                        const dmg = Math.round((1 - dist / 9.5) * 95);
+                        damageBot(bot, dmg, false, g.throwerName, g.throwerTeam, 'HE Grenade');
+                    }
+                });
+            } else if (g.type === 'flash') {
+                // Flashbang blind check
+                if (player.alive && player.pos.distanceTo(g.pos) < 22 && hasLineOfSight(g.pos, player.pos)) {
+                    player.flashBlindness = 1.0;
+                }
+                bots.forEach(bot => {
+                    if (bot.alive && bot.pos.distanceTo(g.pos) < 22 && hasLineOfSight(g.pos, bot.pos.clone().add(new THREE.Vector3(0, 1.5, 0)))) {
+                        bot.blindTimer = 3.5;
+                    }
+                });
+            }
+            activeGrenades.splice(i, 1);
+        }
+    }
+}
+
+// --- COMBAT & DAMAGE MECHANICS ---
+function addKillFeed(killer, victim, weaponName, headshot = false, killerTeam = 'T') {
+    const feed = document.getElementById('kill-feed');
+    const row = document.createElement('div');
+    const kColor = killerTeam === 'T' ? 'text-amber-400' : 'text-sky-400';
+    const vColor = killerTeam === 'T' ? 'text-sky-400' : 'text-amber-400';
+    row.className = 'bg-black/75 border border-white/10 px-3 py-1 rounded text-xs mono flex items-center gap-1.5 shadow';
+    row.innerHTML = `
+        <span class="font-bold ${kColor}">${killer}</span>
+        <span class="text-slate-400">[${weaponName}${headshot ? ' 🎯' : ''}]</span>
+        <span class="font-bold ${vColor}">${victim}</span>
+    `;
+    feed.prepend(row);
+    if (feed.children.length > 5) feed.lastChild.remove();
+    setTimeout(() => { if (row.parentNode) row.remove(); }, 6000);
+}
+
+function triggerHitmarker() {
+    const hm = document.getElementById('hitmarker');
+    hm.style.opacity = '1';
+    setTimeout(() => { hm.style.opacity = '0'; }, 110);
+}
+
+function damageBot(bot, rawDmg, isHeadshot, attackerName, attackerTeam, weaponName) {
+    if (!bot.alive) return;
+    let dmg = rawDmg;
+    if (bot.armor > 0) {
+        const absorbed = Math.min(bot.armor, Math.round(dmg * 0.35));
+        bot.armor -= absorbed;
+        dmg -= absorbed;
+    }
+    bot.hp -= dmg;
+
+    if (attackerName === 'YOU') {
+        sfx.playHit(isHeadshot);
+        triggerHitmarker();
+    }
+
+    if (bot.hp <= 0) {
+        bot.hp = 0;
+        bot.alive = false;
+        bot.deaths++;
+        bot.mesh.visible = false;
+
+        if (attackerName === 'YOU') {
+            player.kills++;
+            player.money = Math.min(16000, player.money + (weaponName === 'TACTICAL KNIFE' ? 1500 : 300));
+        } else {
+            const killerBot = bots.find(b => b.name === attackerName);
+            if (killerBot) killerBot.kills++;
+        }
+
+        addKillFeed(attackerName, bot.name, weaponName, isHeadshot, attackerTeam);
+        checkRoundEndConditions();
+    }
+}
+
+function damagePlayer(rawDmg, attackerName, weaponName) {
+    if (!player.alive) return;
+    let dmg = rawDmg;
+    if (player.armor > 0) {
+        const absorbed = Math.min(player.armor, Math.round(dmg * 0.4));
+        player.armor -= absorbed;
+        dmg -= absorbed;
+    }
+    player.hp = Math.max(0, player.hp - dmg);
+
+    // Red damage vignette flash
+    const vig = document.getElementById('damage-vignette');
+    vig.style.opacity = '1';
+    setTimeout(() => { vig.style.opacity = '0'; }, 180);
+
+    if (player.hp <= 0) {
+        player.alive = false;
+        player.deaths++;
+        player.scoped = false;
+        document.getElementById('sniper-scope').style.display = 'none';
+        camera.fov = 75;
+        camera.updateProjectionMatrix();
+        viewmodelGroup.visible = false;
+
+        const enemyTeam = gameState.playerTeam === 'T' ? 'CT' : 'T';
+        addKillFeed(attackerName, 'YOU', weaponName, false, enemyTeam);
+        checkRoundEndConditions();
+    }
+}
+
+// --- PLAYER WEAPON FIRING & RELOAD ---
+function getActiveWeapon() {
+    return player.inventory[player.activeSlot];
+}
+
+function equipSlot(slot) {
+    if (!player.inventory[slot]) return;
+    player.activeSlot = slot;
+    player.reloading = false;
+    player.scoped = false;
+    document.getElementById('sniper-scope').style.display = 'none';
+    camera.fov = 75;
+    camera.updateProjectionMatrix();
+    viewmodelGroup.visible = player.alive;
+    updateViewmodelMesh(player.inventory[slot].id);
+    updateHUD();
+}
+
+function triggerReload() {
+    const w = getActiveWeapon();
+    if (!w || w.magSize === 0 || player.reloading) return;
+    if (w.mag >= w.magSize || w.res <= 0) return;
+
+    player.reloading = true;
+    player.reloadTimer = w.reloadTime;
+    player.scoped = false;
+    document.getElementById('sniper-scope').style.display = 'none';
+    camera.fov = 75;
+    camera.updateProjectionMatrix();
+    sfx.playReload();
+}
+
+function firePlayerWeapon() {
+    if (!player.alive || player.reloading || player.fireCooldown > 0) return;
+    const w = getActiveWeapon();
+    if (!w || w.type === 'bomb') return;
+
+    // Grenade throw
+    if (w.type === 'grenade') {
+        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        throwGrenade(w.id, player.pos.clone(), dir, 'YOU', gameState.playerTeam);
+        player.inventory[4] = null;
+        equipSlot(player.inventory[1] ? 1 : 2);
+        return;
+    }
+
+    // Ammo check
+    if (w.magSize > 0) {
+        if (w.mag <= 0) {
+            triggerReload();
+            return;
+        }
+        w.mag--;
+    }
+
+    player.fireCooldown = w.fireRate;
+    weaponKickZ = 0.14;
+
+    if (w.type === 'melee') {
+        sfx.playKnifeSlash();
+    } else {
+        sfx.playGunshot(w.id, 0);
+        muzzleFlashLight.intensity = 3.5;
+        muzzleMesh.material.opacity = 0.9;
+        muzzleMesh.rotation.z = Math.random() * Math.PI;
+        setTimeout(() => {
+            muzzleFlashLight.intensity = 0;
+            muzzleMesh.material.opacity = 0;
+        }, 45);
+    }
+
+    // Calculate accuracy spread (moving or jumping increases inaccuracy)
+    const horizSpeed = Math.hypot(player.vel.x, player.vel.z);
+    let totalSpread = w.spread + player.spreadPenalty;
+    if (!player.onGround) totalSpread += 0.08;
+    else if (horizSpeed > 4.5) totalSpread += 0.035;
+    if (w.id === 'awp' && !player.scoped) totalSpread += 0.06;
+
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    dir.x += (Math.random() - 0.5) * totalSpread;
+    dir.y += (Math.random() - 0.5) * totalSpread;
+    dir.z += (Math.random() - 0.5) * totalSpread;
+    dir.normalize();
+
+    // Apply Weapon Recoil
+    player.recoilPitch += w.recoil;
+    player.recoilYaw += (Math.random() - 0.5) * w.recoil * 0.7;
+    player.spreadPenalty = Math.min(0.08, player.spreadPenalty + w.recoil * 0.6);
+
+    // Raycast against map and enemy bots
+    const ray = new THREE.Raycaster(player.pos.clone(), dir, 0.1, w.range);
+    const mapHits = ray.intersectObjects(mapMeshes, false);
+    const maxDist = mapHits.length > 0 ? mapHits[0].distance : w.range;
+
+    let hitBot = null;
+    let isHeadshot = false;
+    let closestBotDist = maxDist;
+
+    bots.forEach(bot => {
+        if (!bot.alive || bot.team === gameState.playerTeam) return;
+        const botHits = ray.intersectObjects(bot.mesh.children, false);
+        if (botHits.length > 0 && botHits[0].distance < closestBotDist) {
+            closestBotDist = botHits[0].distance;
+            hitBot = bot;
+            isHeadshot = botHits[0].object.userData.hitZone === 'head';
+        }
+    });
+
+    const muzzleWorld = new THREE.Vector3(0.22, -0.18, -0.8).applyMatrix4(camera.matrixWorld);
+
+    if (hitBot) {
+        const finalDmg = Math.round(w.damage * (isHeadshot ? w.headMult : 1.0));
+        damageBot(hitBot, finalDmg, isHeadshot, 'YOU', gameState.playerTeam, w.name);
+        if (w.type !== 'melee') {
+            spawnTracer(muzzleWorld, player.pos.clone().addScaledVector(dir, closestBotDist), 0xff5555);
+        }
+    } else if (mapHits.length > 0) {
+        if (w.type !== 'melee') {
+            spawnTracer(muzzleWorld, mapHits[0].point);
+            spawnBulletHole(mapHits[0].point, mapHits[0].face.normal);
+        }
+    } else if (w.type !== 'melee') {
+        spawnTracer(muzzleWorld, player.pos.clone().addScaledVector(dir, 60));
+    }
+
+    if (w.magSize > 0 && w.mag === 0 && w.res > 0) {
+        setTimeout(() => triggerReload(), 220);
+    }
+    updateHUD();
+}
+
+// --- AI BOT BEHAVIOR LOOP ---
+function updateBots(dt) {
+    const diffSettings = {
+        easy:   { reaction: 1.4, accuracy: 0.14, speed: 4.5 },
+        medium: { reaction: 0.85, accuracy: 0.08, speed: 5.4 },
+        hard:   { reaction: 0.45, accuracy: 0.04, speed: 6.2 }
+    }[gameState.difficulty];
+
+    bots.forEach(bot => {
+        if (!bot.alive) return;
+
+        if (bot.blindTimer > 0) {
+            bot.blindTimer -= dt;
+            return;
+        }
+
+        bot.fireCooldown = Math.max(0, bot.fireCooldown - dt);
+        const eyePos = bot.pos.clone().add(new THREE.Vector3(0, 1.55, 0));
+
+        // Find closest visible enemy (player or opposing bot)
+        let targetPos = null;
+        let targetType = null; // 'player' or bot object
+        let closestDist = 55;
+
+        if (player.alive && player.team !== bot.team) {
+            const d = eyePos.distanceTo(player.pos);
+            if (d < closestDist && hasLineOfSight(eyePos, player.pos)) {
+                closestDist = d;
+                targetPos = player.pos.clone();
+                targetType = 'player';
+            }
+        }
+
+        bots.forEach(other => {
+            if (!other.alive || other.team === bot.team) return;
+            const otherEye = other.pos.clone().add(new THREE.Vector3(0, 1.5, 0));
+            const d = eyePos.distanceTo(otherEye);
+            if (d < closestDist && hasLineOfSight(eyePos, otherEye)) {
+                closestDist = d;
+                targetPos = otherEye;
+                targetType = other;
+            }
+        });
+
+        if (targetPos) {
+            // Face enemy & strafe tactically
+            const dx = targetPos.x - bot.pos.x;
+            const dz = targetPos.z - bot.pos.z;
+            bot.yaw = Math.atan2(-dx, -dz);
+            bot.mesh.rotation.y = bot.yaw;
+
+            bot.strafeTimer -= dt;
+            if (bot.strafeTimer <= 0) {
+                bot.strafeDir *= -1;
+                bot.strafeTimer = 0.8 + Math.random() * 1.4;
+            }
+
+            const strafeVec = new THREE.Vector3(Math.cos(bot.yaw), 0, -Math.sin(bot.yaw)).multiplyScalar(bot.strafeDir * diffSettings.speed * 0.55 * dt);
+            bot.pos.add(strafeVec);
+            resolveHorizontalCollision(bot.pos, 0.42, 1.75);
+            bot.mesh.position.copy(bot.pos);
+
+            // Shoot at target
+            if (bot.fireCooldown <= 0) {
+                bot.fireCooldown = bot.weapon.fireRate * diffSettings.reaction * (1.2 + Math.random());
+                const distToPlayer = eyePos.distanceTo(player.pos);
+                sfx.playGunshot(bot.weapon.id, distToPlayer);
+
+                const shotDir = new THREE.Vector3().subVectors(targetPos, eyePos).normalize();
+                shotDir.x += (Math.random() - 0.5) * diffSettings.accuracy;
+                shotDir.y += (Math.random() - 0.5) * diffSettings.accuracy;
+                shotDir.z += (Math.random() - 0.5) * diffSettings.accuracy;
+                shotDir.normalize();
+
+                const endPt = eyePos.clone().addScaledVector(shotDir, closestDist);
+                spawnTracer(eyePos.clone().add(new THREE.Vector3(0, -0.2, 0)), endPt, 0xffaa44);
+
+                // Hit probability check based on spread
+                const hitRoll = Math.random();
+                const hitChance = Math.max(0.18, 0.72 - closestDist * 0.01);
+                if (hitRoll < hitChance) {
+                    if (targetType === 'player') {
+                        damagePlayer(Math.round(bot.weapon.damage * 0.75), bot.name, bot.weapon.name);
+                    } else if (targetType) {
+                        damageBot(targetType, Math.round(bot.weapon.damage * 0.85), false, bot.name, bot.team, bot.weapon.name);
+                    }
+                }
+            }
+        } else {
+            // Patrol / Objective Navigation
+            let goal = WAYPOINTS[bot.waypointIdx];
+            if (gameState.bombPlanted) {
+                goal = gameState.bombPos;
+            }
+
+            const toGoal = new THREE.Vector3(goal.x - bot.pos.x, 0, goal.z - bot.pos.z);
+            const dist = toGoal.length();
+            if (dist < 2.2) {
+                bot.waypointIdx = (bot.waypointIdx + 1) % WAYPOINTS.length;
+            } else {
+                toGoal.normalize();
+                bot.yaw = Math.atan2(-toGoal.x, -toGoal.z);
+                bot.mesh.rotation.y = bot.yaw;
+                bot.pos.addScaledVector(toGoal, diffSettings.speed * dt);
+                resolveHorizontalCollision(bot.pos, 0.42, 1.75);
+                bot.mesh.position.copy(bot.pos);
+            }
+        }
+    });
+}
+
+// --- BOMB DEFUSAL & ROUND ECONOMY SYSTEM ---
+function getPlayerBombsite() {
+    for (const [key, site] of Object.entries(BOMBSITES)) {
+        const d = Math.hypot(player.pos.x - site.x, player.pos.z - site.z);
+        if (d <= site.radius) return key;
+    }
+    return null;
+}
+
+function plantBomb(siteKey) {
+    if (gameState.bombPlanted) return;
+    gameState.bombPlanted = true;
+    gameState.bombTimer = CONFIG.BOMB_TIMER;
+    gameState.bombSite = siteKey;
+    gameState.bombPos.set(player.pos.x, 0.08, player.pos.z);
+
+    // Remove C4 from player inventory
+    player.inventory[5] = null;
+    document.getElementById('slot-5').classList.add('hidden');
+    if (player.activeSlot === 5) equipSlot(player.inventory[1] ? 1 : 2);
+
+    // Spawn physical C4 mesh on the ground
+    const c4Mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.12, 0.42),
+        new THREE.MeshStandardMaterial({ color: 0x3f6212 })
+    );
+    const led = new THREE.Mesh(
+        new THREE.SphereGeometry(0.05, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xff0000 })
+    );
+    led.position.y = 0.08;
+    c4Mesh.add(led);
+    c4Mesh.position.copy(gameState.bombPos);
+    scene.add(c4Mesh);
+    gameState.bombMesh = c4Mesh;
+
+    player.money = Math.min(16000, player.money + 300);
+    document.getElementById('bomb-alert').classList.remove('hidden');
+}
+
+function endRound(winnerTeam, reason) {
+    if (gameState.roundPhase === 'ENDED') return;
+    gameState.roundPhase = 'ENDED';
+    gameState.roundEndTimer = 4.5;
+
+    if (winnerTeam === 'T') gameState.scoreT++;
+    else gameState.scoreCT++;
+
+    // Economy Reward
+    const won = winnerTeam === gameState.playerTeam;
+    const reward = won ? 3250 : 1900;
+    player.money = Math.min(16000, player.money + reward);
+
+    const banner = document.getElementById('round-banner');
+    const title = document.getElementById('banner-title');
+    const sub = document.getElementById('banner-sub');
+
+    title.textContent = winnerTeam === 'T' ? 'TERRORISTS WIN' : 'COUNTER-TERRORISTS WIN';
+    title.className = `text-3xl sm:text-4xl font-bold tracking-wider uppercase ${winnerTeam === 'T' ? 'text-amber-400' : 'text-sky-400'}`;
+    sub.textContent = `${reason} • +$${reward} Round Bonus`;
+    banner.classList.remove('hidden');
+    updateHUD();
+}
+
+function checkRoundEndConditions() {
+    if (gameState.roundPhase !== 'ACTIVE') return;
+
+    const aliveT = (player.team === 'T' && player.alive ? 1 : 0) + bots.filter(b => b.team === 'T' && b.alive).length;
+    const aliveCT = (player.team === 'CT' && player.alive ? 1 : 0) + bots.filter(b => b.team === 'CT' && b.alive).length;
+
+    if (aliveCT === 0) {
+        endRound('T', 'Counter-Terrorist force eliminated');
+    } else if (aliveT === 0 && !gameState.bombPlanted) {
+        endRound('CT', 'Terrorist force eliminated');
+    }
+}
+
+function startNextRound() {
+    if (gameState.scoreT >= 6 || gameState.scoreCT >= 6 || gameState.round >= CONFIG.MAX_ROUNDS) {
+        // Reset full match after 10 rounds or 6 wins
+        gameState.round = 1;
+        gameState.scoreT = 0;
+        gameState.scoreCT = 0;
+        player.money = 800;
+        player.kills = 0;
+        player.deaths = 0;
+        player.armor = 0;
+        player.inventory[1] = null;
+        player.inventory[2] = { ...WEAPONS.glock, mag: 20, res: 120 };
+    } else {
+        gameState.round++;
+    }
+
+    gameState.roundPhase = 'ACTIVE';
+    gameState.roundTimeLeft = CONFIG.ROUND_TIME;
+    gameState.bombPlanted = false;
+    gameState.bombTimer = CONFIG.BOMB_TIMER;
+    gameState.plantProgress = 0;
+    gameState.defuseProgress = 0;
+    if (gameState.bombMesh) {
+        scene.remove(gameState.bombMesh);
+        gameState.bombMesh = null;
+    }
+
+    document.getElementById('round-banner').classList.add('hidden');
+    document.getElementById('bomb-alert').classList.add('hidden');
+    spawnTeams();
+    updateHUD();
+}
+
+// --- BUY MENU & ECONOMY ---
+function toggleBuyMenu(open) {
+    if (!gameState.started || !player.alive) return;
+    if (open && !player.inBuyZone) return;
+
+    gameState.buyMenuOpen = open;
+    const menu = document.getElementById('buy-menu');
+    if (open) {
+        menu.classList.remove('hidden');
+        menu.classList.add('flex');
+        document.exitPointerLock();
+        updateBuyMenuUI();
+    } else {
+        menu.classList.add('hidden');
+        menu.classList.remove('flex');
+        canvas.requestPointerLock();
+    }
+}
+
+function openBuyFromPause() {
+    document.getElementById('pause-overlay').classList.add('hidden');
+    document.getElementById('pause-overlay').classList.remove('flex');
+    toggleBuyMenu(true);
+}
+
+function updateBuyMenuUI() {
+    document.getElementById('buy-menu-money').textContent = `$${player.money}`;
+    const items = ['deagle', 'mp5', 'ak47', 'm4a1', 'awp', 'armor', 'he', 'flash'];
+    items.forEach(id => {
+        const btn = document.getElementById(`btn-buy-${id}`);
+        const price = id === 'armor' ? 1000 : WEAPONS[id].price;
+        if (btn) btn.disabled = player.money < price;
+    });
+}
+
+function buyItem(id) {
+    if (!player.inBuyZone || !player.alive) return;
+    if (id === 'armor') {
+        if (player.money < 1000 || player.armor >= 100) return;
+        player.money -= 1000;
+        player.armor = 100;
+        sfx.playBuy();
+        updateBuyMenuUI();
+        updateHUD();
+        return;
+    }
+
+    const w = WEAPONS[id];
+    if (!w || player.money < w.price) return;
+
+    player.money -= w.price;
+    player.inventory[w.slot] = { ...w, mag: w.magSize, res: w.reserve };
+    sfx.playBuy();
+    equipSlot(w.slot);
+    updateBuyMenuUI();
+}
+
+// --- HUD, RADAR & SCOREBOARD RENDERING ---
+const radarCanvas = document.getElementById('radar-canvas');
+const radarCtx = radarCanvas.getContext('2d');
+
+function drawRadar() {
+    const w = radarCanvas.width;
+    const h = radarCanvas.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const scale = 2.0;
+
+    radarCtx.clearRect(0, 0, w, h);
+    radarCtx.fillStyle = 'rgba(10, 18, 26, 0.85)';
+    radarCtx.fillRect(0, 0, w, h);
+
+    radarCtx.save();
+    radarCtx.translate(cx, cy);
+    radarCtx.rotate(player.yaw);
+
+    // Draw Map Walls relative to player
+    radarCtx.fillStyle = 'rgba(217, 179, 120, 0.35)';
+    colliders.forEach(c => {
+        const rx = ((c.minX + c.maxX) / 2 - player.pos.x) * scale;
+        const rz = ((c.minZ + c.maxZ) / 2 - player.pos.z) * scale;
+        const rw = (c.maxX - c.minX) * scale;
+        const rd = (c.maxZ - c.minZ) * scale;
+        radarCtx.fillRect(rx - rw / 2, rz - rd / 2, rw, rd);
+    });
+
+    // Bombsites A & B markers
+    radarCtx.font = 'bold 11px monospace';
+    radarCtx.textAlign = 'center';
+    Object.entries(BOMBSITES).forEach(([key, site]) => {
+        const sx = (site.x - player.pos.x) * scale;
+        const sz = (site.z - player.pos.z) * scale;
+        radarCtx.fillStyle = '#ef4444';
+        radarCtx.fillText(key, sx, sz + 4);
+    });
+
+    // Allied Bots
+    bots.forEach(bot => {
+        if (!bot.alive || bot.team !== gameState.playerTeam) return;
+        const bx = (bot.pos.x - player.pos.x) * scale;
+        const bz = (bot.pos.z - player.pos.z) * scale;
+        radarCtx.fillStyle = bot.team === 'T' ? '#f59e0b' : '#38bdf8';
+        radarCtx.beginPath();
+        radarCtx.arc(bx, bz, 3.5, 0, Math.PI * 2);
+        radarCtx.fill();
+    });
+
+    // Bomb blip if planted
+    if (gameState.bombPlanted) {
+        const bx = (gameState.bombPos.x - player.pos.x) * scale;
+        const bz = (gameState.bombPos.z - player.pos.z) * scale;
+        radarCtx.fillStyle = '#ff0000';
+        radarCtx.beginPath();
+        radarCtx.arc(bx, bz, 4.5, 0, Math.PI * 2);
+        radarCtx.fill();
+    }
+
+    radarCtx.restore();
+
+    // Player Center Arrow
+    radarCtx.fillStyle = '#39ff14';
+    radarCtx.beginPath();
+    radarCtx.moveTo(cx, cy - 6);
+    radarCtx.lineTo(cx - 4.5, cy + 5);
+    radarCtx.lineTo(cx + 4.5, cy + 5);
+    radarCtx.closePath();
+    radarCtx.fill();
+}
+
+function updateHUD() {
+    document.getElementById('hud-hp').textContent = player.hp;
+    document.getElementById('hud-armor').textContent = player.armor;
+    document.getElementById('hud-money').textContent = `$${player.money}`;
+    document.getElementById('score-t').textContent = gameState.scoreT;
+    document.getElementById('score-ct').textContent = gameState.scoreCT;
+    document.getElementById('round-status-badge').textContent = `ROUND ${gameState.round} / ${CONFIG.MAX_ROUNDS}`;
+
+    const aliveT = (player.team === 'T' && player.alive ? 1 : 0) + bots.filter(b => b.team === 'T' && b.alive).length;
+    const aliveCT = (player.team === 'CT' && player.alive ? 1 : 0) + bots.filter(b => b.team === 'CT' && b.alive).length;
+    document.getElementById('alive-t').textContent = aliveT;
+    document.getElementById('alive-ct').textContent = aliveCT;
+
+    const mins = Math.floor(Math.max(0, gameState.roundTimeLeft) / 60);
+    const secs = Math.floor(Math.max(0, gameState.roundTimeLeft) % 60);
+    document.getElementById('round-timer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    const w = getActiveWeapon();
+    if (w) {
+        document.getElementById('hud-weapon-name').textContent = player.reloading ? 'RELOADING...' : w.name;
+        document.getElementById('hud-fire-mode').textContent = w.mode;
+        document.getElementById('hud-ammo-mag').textContent = w.magSize > 0 ? w.mag : '∞';
+        document.getElementById('hud-ammo-res').textContent = w.magSize > 0 ? w.res : '∞';
+    }
+
+    // Slot Highlighting
+    [1, 2, 3, 4, 5].forEach(s => {
+        const el = document.getElementById(`slot-${s}`);
+        if (!el) return;
+        const hasItem = !!player.inventory[s];
+        el.style.opacity = hasItem ? '1' : '0.35';
+        if (player.activeSlot === s) {
+            el.className = 'px-2.5 py-1 rounded bg-amber-500/25 border border-amber-400 text-amber-300 font-bold';
+        } else {
+            el.className = 'px-2.5 py-1 rounded bg-slate-900/80 border border-white/10 text-slate-400';
+        }
+    });
+
+    // Sector Callout
+    let callout = 'MID COURTYARD';
+    if (player.pos.z > 24) callout = 'T SPAWN // SECTOR 1';
+    else if (player.pos.z < -26 && player.pos.x > -10) callout = 'CT SPAWN // DEFENDER BASE';
+    else if (player.pos.x > 16 && player.pos.z < -14) callout = 'BOMBSITE A // TARGET ZONE';
+    else if (player.pos.x > 16) callout = 'LONG A // CORRIDOR';
+    else if (player.pos.x < -16 && player.pos.z < -14) callout = 'BOMBSITE B // TARGET ZONE';
+    else if (player.pos.x < -16) callout = 'B TUNNELS // WEST';
+    document.getElementById('location-callout').textContent = callout;
+
+    // Buy Zone Check
+    const spawnCenter = SPAWNS[gameState.playerTeam][0];
+    player.inBuyZone = player.pos.distanceTo(spawnCenter) < 11.5;
+    const bzEl = document.getElementById('buy-zone-indicator');
+    bzEl.style.display = (player.inBuyZone && player.alive) ? 'block' : 'none';
+}
+
+function updateScoreboard() {
+    document.getElementById('sb-score-t').textContent = gameState.scoreT;
+    document.getElementById('sb-score-ct').textContent = gameState.scoreCT;
+
+    const listT = document.getElementById('sb-list-t');
+    const listCT = document.getElementById('sb-list-ct');
+    listT.innerHTML = '';
+    listCT.innerHTML = '';
+
+    const entries = [
+        { name: 'YOU (PLAYER)', team: gameState.playerTeam, kills: player.kills, deaths: player.deaths, alive: player.alive, money: player.money },
+        ...bots.map(b => ({ name: b.name, team: b.team, kills: b.kills, deaths: b.deaths, alive: b.alive, money: 2400 }))
+    ];
+
+    entries.forEach(e => {
+        const row = document.createElement('div');
+        row.className = `flex justify-between px-3 py-1.5 rounded ${e.alive ? 'bg-slate-900/80 text-white' : 'bg-slate-950/50 text-slate-500'}`;
+        row.innerHTML = `
+            <span>${e.name} ${e.alive ? '' : '[DEAD]'}</span>
+            <span>K: ${e.kills} / D: ${e.deaths}</span>
+        `;
+        if (e.team === 'T') listT.appendChild(row);
+        else listCT.appendChild(row);
+    });
+}
+
+// --- MAIN SIMULATION & RENDER LOOP ---
+let lastTime = performance.now();
+
+function updatePlayer(dt) {
+    if (!player.alive) return;
+
+    // Reload timer
+    if (player.reloading) {
+        player.reloadTimer -= dt;
+        if (player.reloadTimer <= 0) {
+            const w = getActiveWeapon();
+            const needed = w.magSize - w.mag;
+            const take = Math.min(needed, w.res);
+            w.mag += take;
+            w.res -= take;
+            player.reloading = false;
+        }
+    }
+
+    player.fireCooldown = Math.max(0, player.fireCooldown - dt);
+    player.spreadPenalty = Math.max(0, player.spreadPenalty - dt * 0.14);
+
+    // Recoil recovery
+    player.recoilPitch = THREE.MathUtils.lerp(player.recoilPitch, 0, dt * 10);
+    player.recoilYaw = THREE.MathUtils.lerp(player.recoilYaw, 0, dt * 10);
+
+    // Flashbang recovery
+    if (player.flashBlindness > 0) {
+        player.flashBlindness = Math.max(0, player.flashBlindness - dt * 0.32);
+        document.getElementById('flash-overlay').style.opacity = player.flashBlindness.toFixed(2);
+    }
+
+    // Movement Input
+    const sneaking = keys['ShiftLeft'] || keys['ShiftRight'];
+    const moveSpeed = (player.scoped ? 4.0 : (sneaking ? CONFIG.SNEAK_SPEED : CONFIG.WALK_SPEED));
+
+    let forward = 0;
+    let right = 0;
+    if (keys['KeyW']) forward += 1;
+    if (keys['KeyS']) forward -= 1;
+    if (keys['KeyD']) right += 1;
+    if (keys['KeyA']) right -= 1;
+
+    const sinY = Math.sin(player.yaw);
+    const cosY = Math.cos(player.yaw);
+
+    const wishX = (-sinY * forward + cosY * right);
+    const wishZ = (-cosY * forward - sinY * right);
+    const wishLen = Math.hypot(wishX, wishZ);
+    if (wishLen > 0) {
+        player.vel.x = (wishX / wishLen) * moveSpeed;
+        player.vel.z = (wishZ / wishLen) * moveSpeed;
+    } else {
+        player.vel.x = 0;
+        player.vel.z = 0;
+    }
+
+    // Jump & Gravity
+    if (keys['Space'] && player.onGround) {
+        player.vel.y = CONFIG.JUMP_FORCE;
+        player.onGround = false;
+    }
+    player.vel.y -= CONFIG.GRAVITY * dt;
+
+    // Integrate Position
+    player.pos.x += player.vel.x * dt;
+    player.pos.z += player.vel.z * dt;
+    const footPos = new THREE.Vector3(player.pos.x, player.pos.y - CONFIG.PLAYER_HEIGHT, player.pos.z);
+    resolveHorizontalCollision(footPos, CONFIG.PLAYER_RADIUS, CONFIG.PLAYER_HEIGHT);
+    player.pos.x = footPos.x;
+    player.pos.z = footPos.z;
+
+    player.pos.y += player.vel.y * dt;
+    const floorY = getFloorHeight(player.pos.x, player.pos.z, player.pos.y - CONFIG.PLAYER_HEIGHT);
+    if (player.pos.y - CONFIG.PLAYER_HEIGHT <= floorY) {
+        player.pos.y = floorY + CONFIG.PLAYER_HEIGHT;
+        player.vel.y = 0;
+        player.onGround = true;
+    } else {
+        player.onGround = false;
+    }
+
+    // Footstep Audio & Viewmodel Bobbing
+    const horizSpeed = Math.hypot(player.vel.x, player.vel.z);
+    if (player.onGround && horizSpeed > 1.5) {
+        weaponSwayTime += dt * horizSpeed * 1.4;
+        if (!sneaking) {
+            player.stepTimer -= dt * horizSpeed;
+            if (player.stepTimer <= 0) {
+                sfx.playStep();
+                player.stepTimer = 2.6;
+            }
+        }
+    }
+
+    // Dynamic Crosshair Spread Expansion
+    const spreadPx = 6 + (horizSpeed * 2.2) + (player.spreadPenalty * 260) + (!player.onGround ? 18 : 0);
+    document.getElementById('ch-top').style.transform = `translateY(${-spreadPx}px)`;
+    document.getElementById('ch-bottom').style.transform = `translateY(${spreadPx}px)`;
+    document.getElementById('ch-left').style.transform = `translateX(${-spreadPx}px)`;
+    document.getElementById('ch-right').style.transform = `translateX(${spreadPx}px)`;
+
+    // Update Camera Orientation
+    camera.position.copy(player.pos);
+    const euler = new THREE.Euler(player.pitch + player.recoilPitch, player.yaw + player.recoilYaw, 0, 'YXZ');
+    camera.quaternion.setFromEuler(euler);
+
+    // Animate First-Person Weapon Viewmodel
+    if (currentWeaponMesh) {
+        weaponKickZ = THREE.MathUtils.lerp(weaponKickZ, 0, dt * 14);
+        const bobX = Math.cos(weaponSwayTime * 0.5) * 0.012;
+        const bobY = Math.abs(Math.sin(weaponSwayTime)) * 0.012;
+        const reloadTilt = player.reloading ? Math.sin(player.reloadTimer * 6) * 0.35 - 0.35 : 0;
+        currentWeaponMesh.position.set(0.26 + bobX, -0.25 - bobY + reloadTilt * 0.2, -0.45 + weaponKickZ);
+        currentWeaponMesh.rotation.x = reloadTilt;
+    }
+
+    // Automatic Fire Hold
+    const w = getActiveWeapon();
+    if (mouseDownLeft && w && w.auto) {
+        firePlayerWeapon();
+    }
+
+    // Bomb Plant / Defuse Interaction [E]
+    const promptEl = document.getElementById('action-prompt');
+    const progBox = document.getElementById('bomb-progress-container');
+    const progBar = document.getElementById('bomb-progress-bar');
+    const progLabel = document.getElementById('bomb-progress-label');
+
+    const siteKey = getPlayerBombsite();
+    const canPlant = gameState.playerTeam === 'T' && !gameState.bombPlanted && siteKey && player.inventory[5];
+    const canDefuse = gameState.playerTeam === 'CT' && gameState.bombPlanted && player.pos.distanceTo(gameState.bombPos) < 2.8;
+
+    if (canPlant) {
+        promptEl.textContent = `Hold [E] to Plant C4 at Bombsite ${siteKey}`;
+        promptEl.classList.remove('hidden');
+        if (keys['KeyE']) {
+            player.plantProgress += dt;
+            progBox.classList.remove('hidden');
+            progLabel.textContent = 'PLANTING C4 EXPLOSIVE...';
+            progBar.style.width = `${Math.min(100, (player.plantProgress / 3.0) * 100)}%`;
+            if (player.plantProgress >= 3.0) {
+                plantBomb(siteKey);
+                player.plantProgress = 0;
+                progBox.classList.add('hidden');
+            }
+        } else {
+            player.plantProgress = 0;
+            progBox.classList.add('hidden');
+        }
+    } else if (canDefuse) {
+        promptEl.textContent = 'Hold [E] to Defuse C4 Explosive';
+        promptEl.classList.remove('hidden');
+        if (keys['KeyE']) {
+            player.defuseProgress += dt;
+            progBox.classList.remove('hidden');
+            progLabel.textContent = 'DEFUSING C4 EXPLOSIVE...';
+            progBar.style.width = `${Math.min(100, (player.defuseProgress / 4.0) * 100)}%`;
+            if (player.defuseProgress >= 4.0) {
+                player.defuseProgress = 0;
+                progBox.classList.add('hidden');
+                endRound('CT', 'C4 Explosive has been defused');
+            }
+        } else {
+            player.defuseProgress = 0;
+            progBox.classList.add('hidden');
+        }
+    } else {
+        promptEl.classList.add('hidden');
+        progBox.classList.add('hidden');
+        player.plantProgress = 0;
+        player.defuseProgress = 0;
+    }
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    if (gameState.started && !gameState.paused && !gameState.buyMenuOpen) {
+        if (gameState.roundPhase === 'ACTIVE') {
+            gameState.roundTimeLeft -= dt;
+
+            if (gameState.bombPlanted) {
+                gameState.bombTimer -= dt;
+                gameState.bombBeepTimer -= dt;
+                const beepInterval = Math.max(0.15, gameState.bombTimer / 35);
+                if (gameState.bombBeepTimer <= 0) {
+                    sfx.playBombBeep();
+                    gameState.bombBeepTimer = beepInterval;
+                }
+                if (gameState.bombTimer <= 0) {
+                    sfx.playExplosion();
+                    endRound('T', `Target Bombsite ${gameState.bombSite} destroyed`);
+                }
+            } else if (gameState.roundTimeLeft <= 0) {
+                endRound('CT', 'Round timer expired');
+            }
+        } else if (gameState.roundPhase === 'ENDED') {
+            gameState.roundEndTimer -= dt;
+            if (gameState.roundEndTimer <= 0) {
+                startNextRound();
+            }
+        }
+
+        updatePlayer(dt);
+        updateBots(dt);
+        updateGrenades(dt);
+
+        // Fade bullet tracers
+        for (let i = activeTracers.length - 1; i >= 0; i--) {
+            activeTracers[i].life -= dt;
+            if (activeTracers[i].life <= 0) {
+                scene.remove(activeTracers[i].line);
+                activeTracers.splice(i, 1);
+            }
+        }
+
+        updateHUD();
+        drawRadar();
+    }
+
+    renderer.render(scene, camera);
+}
+
+// --- EVENT LISTENERS & UI HOOKS ---
+function selectTeam(team) {
+    gameState.playerTeam = team;
+    player.team = team;
+    const btnT = document.getElementById('select-t');
+    const btnCT = document.getElementById('select-ct');
+    if (team === 'T') {
+        btnT.className = 'p-3 rounded-lg border-2 border-amber-500 bg-amber-500/20 text-left transition-all';
+        btnCT.className = 'p-3 rounded-lg border border-white/15 bg-slate-900/60 text-left transition-all';
+    } else {
+        btnCT.className = 'p-3 rounded-lg border-2 border-sky-500 bg-sky-500/20 text-left transition-all';
+        btnT.className = 'p-3 rounded-lg border border-white/15 bg-slate-900/60 text-left transition-all';
+    }
+}
+
+function selectDifficulty(diff) {
+    gameState.difficulty = diff;
+    ['easy', 'med', 'hard'].forEach(k => {
+        const el = document.getElementById(`diff-${k}`);
+        const active = (k === 'med' && diff === 'medium') || k === diff;
+        el.className = active
+            ? 'py-2 rounded border-2 border-amber-500 bg-amber-500/20 text-amber-300 font-bold'
+            : 'py-2 rounded border border-white/15 bg-slate-900/60 text-slate-300';
+    });
+}
+
+document.getElementById('start-game-btn').addEventListener('click', () => {
+    sfx.init();
+    player.team = gameState.playerTeam;
+    document.getElementById('start-screen').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    gameState.started = true;
+    spawnTeams();
+    updateHUD();
+    canvas.requestPointerLock();
+});
+
+document.getElementById('resume-btn').addEventListener('click', () => {
+    sfx.init();
+    canvas.requestPointerLock();
+});
+
+document.addEventListener('pointerlockchange', () => {
+    const locked = document.pointerLockElement === canvas;
+    if (locked) {
+        gameState.paused = false;
+        document.getElementById('pause-overlay').classList.add('hidden');
+        document.getElementById('pause-overlay').classList.remove('flex');
+    } else if (gameState.started && !gameState.buyMenuOpen) {
+        gameState.paused = true;
+        mouseDownLeft = false;
+        document.getElementById('pause-overlay').classList.remove('hidden');
+        document.getElementById('pause-overlay').classList.add('flex');
+    }
+});
+
+document.addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement !== canvas || !player.alive) return;
+    const sens = player.scoped ? 0.0007 : 0.0021;
+    player.yaw -= e.movementX * sens;
+    player.pitch -= e.movementY * sens;
+    player.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, player.pitch));
+});
+
+document.addEventListener('mousedown', (e) => {
+    if (document.pointerLockElement !== canvas) return;
+    if (e.button === 0) {
+        mouseDownLeft = true;
+        firePlayerWeapon();
+    } else if (e.button === 2) {
+        // Right click AWP Sniper Scope
+        const w = getActiveWeapon();
+        if (w && w.id === 'awp' && !player.reloading) {
+            player.scoped = !player.scoped;
+            document.getElementById('sniper-scope').style.display = player.scoped ? 'block' : 'none';
+            document.getElementById('crosshair').style.display = player.scoped ? 'none' : 'block';
+            viewmodelGroup.visible = !player.scoped;
+            camera.fov = player.scoped ? 22 : 75;
+            camera.updateProjectionMatrix();
+        }
+    }
+});
+
+document.addEventListener('mouseup', (e) => {
+    if (e.button === 0) mouseDownLeft = false;
+});
+
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+document.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+
+    if (!gameState.started) return;
+
+    // Buy Menu Toggle [B]
+    if (e.code === 'KeyB') {
+        toggleBuyMenu(!gameState.buyMenuOpen);
+        return;
+    }
+
+    // Number hotkeys inside Buy Menu
+    if (gameState.buyMenuOpen) {
+        const buyMap = {
+            Digit1: 'deagle', Digit2: 'mp5', Digit3: 'ak47',
+            Digit4: 'm4a1', Digit5: 'awp', Digit6: 'armor',
+            Digit7: 'he', Digit8: 'flash'
+        };
+        if (buyMap[e.code]) buyItem(buyMap[e.code]);
+        return;
+    }
+
+    // Weapon Slot Switching
+    if (e.code === 'Digit1') equipSlot(1);
+    if (e.code === 'Digit2') equipSlot(2);
+    if (e.code === 'Digit3') equipSlot(3);
+    if (e.code === 'Digit4') equipSlot(4);
+    if (e.code === 'Digit5') equipSlot(5);
+
+    // Reload [R]
+    if (e.code === 'KeyR') triggerReload();
+
+    // Scoreboard [Tab]
+    if (e.code === 'Tab') {
+        e.preventDefault();
+        updateScoreboard();
+        const sb = document.getElementById('scoreboard');
+        sb.classList.remove('hidden');
+        sb.classList.add('flex');
+    }
+});
+
+document.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+    if (e.code === 'Tab') {
+        const sb = document.getElementById('scoreboard');
+        sb.classList.add('hidden');
+        sb.classList.remove('flex');
+    }
+});
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+window.onload = function () {
+    animate();
+};
+</script>
+</body>
+</html>
